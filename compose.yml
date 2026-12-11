@@ -1,0 +1,62 @@
+x-runtime: &runtime
+  image: grant-review-desk:local
+  build: .
+  environment:
+    PGHOST: db
+    PGUSER: grants
+    PGDATABASE: grants
+    PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    PGSSLMODE: disable
+    DESK_S3_ENDPOINT: http://objects:9000
+    DESK_S3_BUCKET: grant-review-private
+    AWS_REGION: us-east-1
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID in .env}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY in .env}
+    DESK_ORIGIN: ${DESK_ORIGIN:-http://127.0.0.1:4192}
+    DESK_SECURE_COOKIES: ${DESK_SECURE_COOKIES:-false}
+    DESK_DEMO_MODE: ${DESK_DEMO_MODE:-false}
+    DESK_DEMO_PASSWORD: ${DESK_DEMO_PASSWORD:-}
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: grants
+      POSTGRES_DB: grants
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - grants:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U grants -d grants"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  objects:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_ACCESS_KEY: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID in .env}
+      RUSTFS_SECRET_KEY: ${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY in .env}
+      RUSTFS_CONSOLE_ENABLE: "false"
+    volumes:
+      - objects:/data
+  bootstrap:
+    <<: *runtime
+    command: [prepare]
+    depends_on:
+      db: {condition: service_healthy}
+      objects: {condition: service_started}
+  app:
+    <<: *runtime
+    ports:
+      - "127.0.0.1:4192:8080"
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, /app/desk, probe]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+volumes:
+  grants:
+  objects:
